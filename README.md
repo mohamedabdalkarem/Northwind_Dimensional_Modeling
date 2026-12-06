@@ -1,26 +1,54 @@
 # Northwind OLTP → OLAP Analytics Pipeline
 
-A production-style analytics engineering project that migrates Northwind's legacy MySQL operational reporting into a Snowflake analytical warehouse, with automated ingestion, dbt modeling, Airflow orchestration, RBAC, and a Streamlit BI dashboard.
+An end-to-end analytics engineering project that turns Northwind's transactional MySQL database into a trusted Snowflake analytics layer, with automated ELT, dbt modeling, data-aware Airflow orchestration, RBAC, and a business-facing Streamlit dashboard.
 
 ![Architecture](readme%20images/archticture.png)
 
+## Highlights
+
+- **End-to-end ELT:** MySQL → dlt → S3 (Parquet) → Snowflake RAW → dbt marts/OBTs → Streamlit.
+- **Analytics-ready modeling:** staging, dimensions, facts, and business OBT views built with dbt.
+- **Data-aware orchestration:** Airflow ingestion emits a `RAW_LOADED` asset; transform runs when fresh data lands.
+- **Security by design:** Snowflake RBAC (`LOADER`, `TRANSFORMER`, `REPORTER`) + key-pair auth; dashboard runs as `REPORTER`.
+- **Real business answers:** dashboard and SQL results answer sales and inventory questions from curated marts.
+- **Reproducible local setup:** Dockerized MySQL/Adminer, scripted Snowflake infra, dbt project, and runnable dashboard.
+
+## Table of Contents
+
+- [Problem Statement](#problem-statement)
+- [Architecture](#architecture)
+- [Tech Stack and Why](#tech-stack-and-why)
+- [Data Model](#data-model)
+- [Business Questions Answered](#business-questions-answered-with-actual-query-results)
+- [Dashboard](#dashboard)
+- [Data Quality, Testing, and Contracts](#data-quality-testing-and-contracts)
+- [Security and RBAC](#security-and-rbac)
+- [Setup Instructions](#setup-instructions)
+- [Airflow and dbt Docs](#airflow-and-dbt-docs)
+- [Project Structure](#project-structure)
+- [Lessons Learned](#lessons-learned)
+- [Future Improvements](#future-improvements)
+- [Documentation](#documentation)
+
 ## Problem Statement
 
-Northwind's reporting runs directly on an OLTP MySQL database. This creates real operational and business risk:
+Northwind's reporting runs directly on an OLTP MySQL database. That works for transactions, but it breaks down for analytics:
 
-- **Reporting slows operations:** analytical queries compete with transactional workloads.
-- **No single source of truth:** metrics are hard to define consistently across teams.
-- **Limited history:** the source schema is not designed for trend/snapshot analytics.
-- **Weak access control:** analysts need business data, not raw operational tables.
-- **Manual refreshes:** no reliable, observable, data-aware refresh pipeline.
+| Pain Point | Impact |
+|---|---|
+| Reporting queries hit OLTP tables | Analytical workloads compete with operational transactions |
+| No modeled analytics layer | Metrics are inconsistent and hard to reuse |
+| Limited historical/snapshot design | Trend and inventory-health analysis is difficult |
+| Weak access boundaries | Analysts risk exposure to raw operational data |
+| Manual refresh workflow | Stale data, fragile handoffs, poor observability |
 
-**Goal:** build an end-to-end ELT pipeline that lands raw data safely, models it into analytics-ready marts, enforces role-based access, and answers business questions from trusted OBT/mart views.
+**Goal:** deliver a modern ELT pipeline that lands raw data safely, transforms it into trusted marts, enforces least-privilege access, and exposes decision-ready KPIs.
 
 ## Architecture
 
 ```text
 MySQL (OLTP, Docker)
-   -> dlt (incremental extract, modified_at)
+   -> dlt (extract/load, incremental where possible)
    -> S3 (raw Parquet landing)
    -> Snowflake RAW_DB.NORTHWIND
    -> dbt (staging -> dims/facts -> marts/OBT views)
@@ -32,13 +60,13 @@ Ingestion DAG emits RAW_LOADED (Airflow Asset) -> Transform DAG runs on data arr
 
 ### Data Flow
 
-1. **Source (MySQL):** Northwind OLTP schema + seed CSV data in Docker (`mysql/`, `docker-compose.yml`).
-2. **Extraction (dlt):** `ingestion/pipeline.py` extracts tables incrementally using `modified_at`; small/static dimensions can full-refresh.
-3. **Landing (S3):** raw Parquet files partitioned for durable, replayable loads.
-4. **Warehouse (Snowflake):** raw data lands in `RAW_DB`; dbt builds into `ANALYTICS_DB` (`STAGING`, `MARTS`, snapshots).
-5. **Transformation (dbt):** staging cleans/casts; marts build dimensions, facts, and business-facing OBT views.
-6. **Orchestration (Airflow):** ingestion and transform are separate DAGs connected by an Airflow Asset (`RAW_LOADED`) for data-aware scheduling.
-7. **BI (Streamlit):** `dashboard/app.py` connects as `REPORTER` and reads only `ANALYTICS_DB.MARTS`.
+1. **Source (MySQL):** Northwind OLTP schema and seed data run locally in Docker (`mysql/`, `docker-compose.yml`).
+2. **Extract/Load (dlt):** `ingestion/pipeline.py` pulls source tables and lands raw data for replayable loads.
+3. **Raw Landing (S3):** Parquet files provide a durable, cost-efficient landing zone.
+4. **Warehouse (Snowflake):** raw data lands in `RAW_DB`; analytics models are built in `ANALYTICS_DB`.
+5. **Transform (dbt):** staging standardizes source data; marts produce dimensions, facts, and OBT views for BI.
+6. **Orchestrate (Airflow):** ingestion and transform are decoupled DAGs connected by an Airflow Asset (`RAW_LOADED`) for data-aware scheduling.
+7. **Serve (Streamlit):** `dashboard/app.py` queries only `ANALYTICS_DB.MARTS` using the `REPORTER` role.
 
 ### Pipeline Route Map
 
@@ -46,20 +74,20 @@ Ingestion DAG emits RAW_LOADED (Airflow Asset) -> Transform DAG runs on data arr
 
 ## Tech Stack and Why
 
-| Layer | Tool | Why this tool |
+| Layer | Tool | Why it was chosen |
 |---|---|---|
-| Source OLTP | MySQL 8 (Docker) | Reproduces a realistic legacy transactional source; Docker makes setup repeatable. |
-| Extraction / Load | dlt | Lightweight Python ELT ingestion with incremental cursor support (`modified_at`) and simple S3/Snowflake loading patterns. |
-| Raw landing | Amazon S3 + Parquet | Cheap durable landing zone; Parquet is columnar/compressed and easy to replay/backfill. |
-| Warehouse | Snowflake | Separates storage/compute, handles analytics concurrency, supports RBAC, warehouses, and query history for cost analysis. |
-| Transformation | dbt Core | SQL-based modeling with tests, docs, lineage, macros, contracts, and environment targets (`dev`/`prod`). |
-| Orchestration | Airflow 2 (Docker Compose) + BashOperator | Airflow handles scheduling/retries/observability; the transform DAG runs dbt in a dedicated venv; Assets provide data-aware triggering. |
-| BI | Streamlit + Plotly | Fast pure-Python dashboard, easy Snowflake key-pair auth, deployable to Streamlit Community Cloud. |
-| Infra / Access | Snowflake SQL + RSA key-pair auth | Explicit RBAC roles (`LOADER`, `TRANSFORMER`, `REPORTER`) and service-user key auth (no password/MFA for services). |
-| CI/CD | GitHub Actions | Automates lint/test/deploy checks (project includes CI workflow structure). |
-| Containerization | Docker Compose | One-command local MySQL + Adminer environment. |
+| Source OLTP | MySQL 8 + Docker | Realistic transactional source; reproducible local environment |
+| Extraction / Load | dlt | Python-native ELT ingestion, simple pipeline code, incremental loading support |
+| Raw landing | Amazon S3 + Parquet | Durable/replayable raw layer; columnar storage for efficient downstream loading |
+| Warehouse | Snowflake | Separation of compute/storage, strong SQL analytics performance, RBAC, query history |
+| Transformation | dbt Core | Versioned SQL models, tests, lineage/docs, macros, contracts, dev/prod targets |
+| Orchestration | Airflow 2 (Docker Compose) + BashOperator | Reliable scheduling/retries/logs; data-aware triggering via Assets |
+| BI | Streamlit + Plotly | Lightweight Python dashboard with direct Snowflake access and fast iteration |
+| Access control | Snowflake RBAC + RSA key-pair auth | Least-privilege service access without password-based automation |
+| CI/CD | GitHub Actions | Automated checks/workflow foundation for quality and deployment |
+| Containerization | Docker Compose | One-command local infrastructure for source DB and Airflow services |
 
-## Data Model (ERD)
+## Data Model
 
 ### Source OLTP ERD (Northwind)
 
@@ -73,19 +101,19 @@ Ingestion DAG emits RAW_LOADED (Airflow Asset) -> Transform DAG runs on data arr
 
 | Layer | Schema | Purpose | Examples |
 |---|---|---|---|
-| Raw | `RAW_DB.NORTHWIND` | Landed source data (as-ingested) | source tables from dlt/S3 |
-| Staging | `ANALYTICS_DB.STAGING` | Cleaned/cast/renamed source-facing models | `stg_northwind__orders`, `stg_northwind__products` |
-| Marts | `ANALYTICS_DB.MARTS` | Business dims/facts/OBTs for BI | `dim_*`, `fct_*`, `obt_*` |
+| Raw | `RAW_DB.NORTHWIND` | Source-aligned landed data | dlt-loaded source tables |
+| Staging | `ANALYTICS_DB.STAGING` | Cleaned, typed, renamed models | `stg_northwind__orders`, `stg_northwind__products` |
+| Marts | `ANALYTICS_DB.MARTS` | BI-ready dimensions/facts/OBTs | `dim_*`, `fct_*`, `obt_*` |
 
 ### Key Marts
 
-- **Dimensions:** `dim_customer`, `dim_product`, `dim_employee`, `dim_shipper`, `dim_supplier`, `dim_date_calendar`, role date views.
+- **Dimensions:** `dim_customer`, `dim_product`, `dim_employee`, `dim_shipper`, `dim_supplier`, `dim_date_calendar`, and role-playing date views.
 - **Facts:** `fct_sales_transaction` (sales line grain), `fct_order_lifecycle` (order lifecycle), `fct_inventory_snapshot` (inventory snapshot).
 - **OBTs (dashboard-facing):** `obt_sales_overview`, `obt_product_inventory`, `obt_customer_reporting`.
 
 ## Business Questions Answered (with Actual Query Results)
 
-The dashboard and marts answer real business questions. Results below are actual Snowflake query outputs (REPORTER role, `ANALYTICS_DB.MARTS`).
+The marts and dashboard are designed around business questions, not just charts. Results below are actual Snowflake query outputs (role: `REPORTER`, schema: `ANALYTICS_DB.MARTS`).
 
 ### Sales Overview
 
@@ -95,7 +123,7 @@ The dashboard and marts answer real business questions. Results below are actual
 |---:|---:|---:|
 | 68141.00 | 40 | 15 |
 
-**Q: Is revenue growing or declining over time?** (monthly net sales)
+**Q1. Is revenue growing or declining over time?**
 
 | ORDER_YEAR | ORDER_MONTH | NET_SALES | ORDERS |
 |---:|---:|---:|---:|
@@ -106,9 +134,9 @@ The dashboard and marts answer real business questions. Results below are actual
 | 2006 | 5 | 1789.00 | 4 |
 | 2006 | 6 | 8307.00 | 8 |
 
-**Answer:** Revenue is volatile; March 2006 is the peak month ($32,610), followed by a drop in May ($1,789) and partial recovery in June ($8,307).
+**Answer:** Revenue is volatile. March 2006 is the peak month ($32,610), followed by a sharp drop in May ($1,789) and partial recovery in June ($8,307).
 
-**Q: Which products drive the most revenue?**
+**Q2. Which products drive the most revenue?**
 
 | PRODUCT_NAME | PRODUCT_CATEGORY | NET_SALES | UNITS |
 |---|---|---:|---:|
@@ -118,9 +146,9 @@ The dashboard and marts answer real business questions. Results below are actual
 | Northwind Traders Mozzarella | Dairy (source category value issue) | 3132.00 | 90 |
 | Northwind Traders Clam Chowder | Soups | 2799.90 | 290 |
 
-**Answer:** Coffee is the clear revenue driver ($29.9k). Beverages dominate top sales; one category value shows a source data-quality issue (raw table name leaked into category), which should be cleaned in staging.
+**Answer:** Coffee is the clear revenue driver ($29.9k). Beverages dominate top sales. The Mozzarella category also surfaced a source data-quality issue to clean in staging.
 
-**Q: Who are the best customers?**
+**Q3. Who are the best customers?**
 
 | CUSTOMER_COMPANY | CUSTOMER_COUNTRY | NET_SALES | ORDERS |
 |---|---|---:|---:|
@@ -130,11 +158,11 @@ The dashboard and marts answer real business questions. Results below are actual
 | Company D | USA | 4949.00 | 4 |
 | Company H | USA | 4683.00 | 5 |
 
-**Answer:** Company BB is the top customer by net sales ($15.4k). Top customers are concentrated in the USA in this dataset.
+**Answer:** Company BB is the top customer by net sales ($15.4k), with top customers concentrated in the USA in this dataset.
 
 ### Product Inventory
 
-**Q: Which products need reorder now (latest snapshot)?**
+**Q4. Which products need reorder now (latest snapshot)?**
 
 | PRODUCT_NAME | PRODUCT_CATEGORY | UNITS_IN_STOCK | REORDER_LEVEL | LIST_PRICE |
 |---|---|---:|---:|---:|
@@ -144,44 +172,43 @@ The dashboard and marts answer real business questions. Results below are actual
 | Northwind Traders Crab Meat | Canned Meat | 0 | 30 | 18 |
 | Northwind Traders Smoked Salmon | Canned Meat | 0 | 30 | 4 |
 
-**Answer:** Multiple SKUs are at zero stock and below reorder level (including soups/canned goods/cereal). Crab Meat has the highest list price among the shown risks, so it should be prioritized for reorder review.
+**Answer:** Multiple SKUs are at zero stock and below reorder level. Crab Meat has the highest list price among the shown risks and should be prioritized for reorder review.
 
 ## Dashboard
 
-The Streamlit dashboard (`dashboard/app.py`) uses the **REPORTER** role and reads only `ANALYTICS_DB.MARTS` OBTs.
+The Streamlit dashboard (`dashboard/app.py`) connects as **REPORTER** and reads only `ANALYTICS_DB.MARTS` OBTs.
 
-### Sales Overview Page
+- **Sales Overview tab:** revenue trend, order volume, category mix, top products/customers/countries, rep performance, discount impact.
+- **Product Inventory tab:** inventory value, reorder risk, stock health, and snapshot trend.
+- **RBAC proof panel:** runs a blocked query against `RAW_DB.NORTHWIND.ORDERS` to demonstrate least-privilege access.
+
+### Sales Overview
 ![Sales Dashboard](readme%20images/sales%20dashborad.png)
 
-### Product Inventory Page
+### Product Inventory
 ![Product Inventory Dashboard](readme%20images/product%20dashboard.png)
 
-## Airflow + dbt Docs (Screenshots)
+## Data Quality, Testing, and Contracts
 
-The repo includes dashboard/architecture images in `readme images/`. Add orchestration and dbt-doc screenshots after running locally (recommended filenames):
+- **dbt tests:** schema/data tests for model quality (e.g., uniqueness, not-null, relationships, custom checks in `dbt_modeling/tests/`).
+- **Model contracts:** marts use enforced contracts (`contract.enforced: true`) so schema drift fails early.
+- **Layered modeling:** staging isolates source cleaning/casting; marts expose stable business-facing entities.
+- **Operational checks:** ingestion reconciliation compares source vs loaded counts (Airflow ingestion DAG).
+- **Observability hooks:** Airflow task failure callback support (`SLACK_WEBHOOK_URL` when configured).
 
-- `readme images/airflow_dags.png` — Airflow DAGs view (ingestion + transform)
-- `readme images/airflow_asset_lineage.png` — Asset/DAG dependency showing `RAW_LOADED`
-- `readme images/dbt_docs_lineage.png` — dbt docs lineage graph
-- `readme images/dbt_docs_model.png` — dbt docs model/column page
+## Security and RBAC
 
-Generate dbt docs locally:
+Snowflake access is role-based (see `infra/snowflake/03_roles_rbac.sql`):
 
-```bash
-cd dbt_modeling
-dbt docs generate
-dbt docs serve
-```
+| Role | Intended Access |
+|---|---|
+| `LOADER` | Write raw landed data into `RAW_DB` |
+| `TRANSFORMER` | Read raw, build/transform in `ANALYTICS_DB` / `DEV_DB` |
+| `REPORTER` | Read-only access to `ANALYTICS_DB.MARTS` |
 
-Run Airflow locally (Astronomer):
+**Why it matters:** BI users and the dashboard can answer business questions without access to raw/staging operational data.
 
-```bash
-cd airflow
-astro dev start
-# open http://localhost:8080
-```
-
-## Setup Instructions (Reproducible)
+## Setup Instructions
 
 ### Prerequisites
 
@@ -189,7 +216,7 @@ astro dev start
 - Python 3.10+
 - Snowflake account
 - AWS S3 bucket + credentials
-- (Optional) Astronomer CLI / Airflow runtime
+- (Optional) Astronomer CLI / Docker-based Airflow runtime
 
 ### 1. Clone and configure environment
 
@@ -199,17 +226,18 @@ cd "northwind project"
 cp .env.example .env
 ```
 
-Fill `.env` with your MySQL, AWS, and Snowflake values. **Do not commit secrets**.
+Fill `.env` with your MySQL, AWS, and Snowflake values. **Never commit real secrets**.
 
-### 2. Start MySQL source
+### 2. Start the MySQL source
 
 ```bash
 docker compose up -d
 ```
 
-Adminer: `http://localhost:8081` (server `mysql`, user/password `northwind`, db `northwind`).
+Adminer: `http://localhost:8081`  
+Server: `mysql` | User: `northwind` | Password: `northwind` | DB: `northwind`
 
-### 3. Create Snowflake infrastructure
+### 3. Provision Snowflake
 
 Run SQL scripts in order (Snowflake worksheet / SnowSQL):
 
@@ -241,9 +269,9 @@ pip install -r dashboard/requirements.txt
 python ingestion/pipeline.py
 ```
 
-### 6. Configure dbt profile and run transformations
+### 6. Configure dbt and build models
 
-Create/update `~/.dbt/profiles.yml` (profile name: `dbt_modeling`) with `dev` and `prod` targets. Example:
+Create/update `~/.dbt/profiles.yml` (profile: `dbt_modeling`) with `dev` and `prod` targets.
 
 ```yaml
 dbt_modeling:
@@ -277,23 +305,23 @@ Run dbt:
 cd dbt_modeling
 dbt debug
 dbt build --exclude package:dbt_project_evaluator
-# or for marts path only (builds upstream dependencies)
+# or build marts + upstream deps only
 dbt run --select +path:models/marts --exclude package:dbt_project_evaluator
 dbt test
 ```
 
-### 7. Run Airflow (optional/local orchestration)
+### 7. Run Airflow (optional orchestration)
 
 ```bash
 cd airflow
-astro dev start
+docker compose up -d --build
 ```
 
-Airflow UI: `http://localhost:8080`
+Airflow UI: `http://localhost:8080` (local default: `admin` / `admin`)
 
 ### 8. Run the dashboard
 
-Set dashboard env vars (or `.env`) for Snowflake REPORTER:
+Set REPORTER environment variables (or `.env`):
 
 ```env
 SNOWFLAKE_ACCOUNT=<account>
@@ -306,25 +334,38 @@ SNOWFLAKE_SCHEMA=MARTS
 Run:
 
 ```bash
-cd "northwind project"
 .\dbt-env\Scripts\streamlit.exe run dashboard/app.py
 ```
 
-## RBAC (Proof of Least Privilege)
+## Airflow and dbt Docs
 
-Snowflake roles are defined in `infra/snowflake/03_roles_rbac.sql`:
+### Generate dbt docs
 
-- `LOADER`: write access to `RAW_DB`
-- `TRANSFORMER`: read RAW, write `ANALYTICS_DB`/`DEV_DB`
-- `REPORTER`: read-only access to `ANALYTICS_DB.MARTS` only
+```bash
+cd dbt_modeling
+dbt docs generate
+dbt docs serve
+```
 
-The dashboard connects as `REPORTER` and includes a live RBAC check button that attempts a blocked query against `RAW_DB.NORTHWIND.ORDERS`.
+### Airflow
+
+```bash
+cd airflow
+docker compose up -d --build
+# open http://localhost:8080
+```
+
+**Recommended screenshots to add to `readme images/`:**
+- `airflow_dags.png` (ingestion + transform DAGs)
+- `airflow_asset_lineage.png` (`RAW_LOADED` asset lineage)
+- `dbt_docs_lineage.png` (dbt lineage graph)
+- `dbt_docs_model.png` (model/column documentation page)
 
 ## Project Structure
 
 ```text
 northwind project/
-├── airflow/                 # Airflow DAGs (ingestion/transform, local Docker Compose)
+├── airflow/                 # Airflow DAGs, Docker Compose, callbacks/include
 ├── dashboard/               # Streamlit dashboard (REPORTER role)
 ├── dbt_modeling/            # dbt project (staging, marts, tests, macros)
 ├── docs/                    # Architecture, data dictionary, cost analysis
@@ -341,28 +382,24 @@ northwind project/
 
 ## Lessons Learned
 
-- **Schema naming matters in dbt + Snowflake:** running with the wrong target/schema can build valid objects in the "wrong" place; fully qualified refs and clear `dev`/`prod` profiles prevent confusion.
-- **Future grants are not retroactive:** `REPORTER` could not see newly built OBT views until `GRANT SELECT ON ALL VIEWS ...` was applied (future grants only apply to objects created after grant creation).
-- **Data-aware orchestration beats cron offsets:** using Airflow Assets (`RAW_LOADED`) removes fragile "ingestion at 2:00, transform at 2:30" timing assumptions.
-- **RBAC should be demonstrated, not just documented:** a live "blocked query" check in the dashboard proves least privilege.
-- **BI tools are sensitive to data types:** Snowflake `Decimal` values caused Python/Plotly issues until numeric columns were normalized.
-- **Warehouse context is operationally important:** Snowflake sessions can fail with `No active warehouse selected`; the dashboard now sets/ensures warehouse explicitly.
-- **Data quality shows up at the mart layer:** the top-products query exposed a dirty category value (`Dairy \`dl_northwind\`.\`products\``), proving why staging cleanup and tests matter.
+- **Schema/target discipline matters:** building to the wrong dbt target can create valid models in the wrong schema; explicit prod/dev profiles prevent confusion.
+- **Future grants are not retroactive:** new dbt-built views were invisible to `REPORTER` until `GRANT SELECT ON ALL VIEWS ...` was applied.
+- **Data-aware orchestration is cleaner than cron offsets:** Airflow Assets remove fragile timing dependencies between ingestion and transform.
+- **RBAC should be demonstrable:** a live blocked-query check in the dashboard proves least privilege.
+- **Warehouse context matters in Snowflake:** sessions can fail with “No active warehouse selected” unless the app explicitly sets/uses a warehouse.
+- **Data type mismatches surface in BI:** Snowflake `Decimal` values required normalization before Python/Plotly calculations.
+- **Data quality issues appear downstream:** a dirty category value in top products showed why staging cleanup/tests are essential.
+
+## Future Improvements
+
+- Add Airflow/dbt docs screenshots to `readme images/` for full visual documentation.
+- Expand CI to run dbt compile/test and Python lint checks on pull requests.
+- Add automated freshness checks and Slack alert wiring in deployed Airflow.
+- Add dashboard filters (date range, category, country) and cached query metrics.
+- Publish cost analysis with real `QUERY_HISTORY`/warehouse credit breakdown.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Data Dictionary](docs/data_dictionary.md)
 - [Cost Analysis](docs/cost_analysis.md)
-
-## Status
-
-- [x] MySQL source + seed data
-- [x] dlt ingestion pipeline (MySQL -> S3)
-- [x] Snowflake infra + RBAC
-- [x] dbt staging/marts/OBTs
-- [x] Airflow DAG wiring (data-aware via Assets)
-- [x] Streamlit dashboard (Sales + Inventory, REPORTER role)
-- [x] README with real query results and screenshots
-- [ ] Add Airflow/dbt docs screenshots to `readme images/`
-- [ ] Expand CI/CD and Terraform coverage
