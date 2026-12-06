@@ -2,3 +2,4 @@ streamlit
 snowflake-connector-python
 plotly
 pandas
+cryptography

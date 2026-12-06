@@ -4,4 +4,7 @@
     )
 }}
 
-select * from {{ ref('dim_date_calendar') }}
+select
+    date_key,
+    date_day
+from {{ ref('dim_date_calendar') }}

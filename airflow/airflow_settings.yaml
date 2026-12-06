@@ -7,19 +7,38 @@
 
 airflow:
   connections:
-    - conn_id:
-      conn_type:
-      conn_host:
-      conn_schema:
-      conn_login:
-      conn_password:
-      conn_port:
+    - conn_id: snowflake_default
+      conn_type: snowflake
+      conn_host: NB70725.us-east-1
+      conn_schema: NORTHWIND_DB
+      conn_login: dbt_user
+      conn_port: 443
       conn_extra:
-        example_extra_field: example-value
-  pools:
-    - pool_name:
-      pool_slot:
-      pool_description:
+        warehouse: NORTHWIND_WH
+        role: ACCOUNTADMIN
+        authenticator: snowflake_jwt
+        private_key_path: ./keys/rsa_key.p8
+    - conn_id: aws_default
+      conn_type: aws
+      conn_login: <AWS_ACCESS_KEY_ID>
+      conn_port: 443
+      conn_extra:
+        region_name: us-east-1
+    - conn_id: mysql_default
+      conn_type: mysql
+      conn_host: 127.0.0.1
+      conn_schema: northwind
+      conn_login: northwind
+      conn_port: 3307
+  pools: []
   variables:
-    - variable_name:
-      variable_value:
+    - variable_name: northwind_s3_bucket
+      variable_value: s3://northwind-project-data/
+    - variable_name: northwind_snowflake_database
+      variable_value: NORTHWIND_DB
+    - variable_name: northwind_mysql_database
+      variable_value: northwind
+    - variable_name: northwind_dbt_target
+      variable_value: dev
+    - variable_name: northwind_dbt_dir
+      variable_value: /opt/airflow/include/dbt

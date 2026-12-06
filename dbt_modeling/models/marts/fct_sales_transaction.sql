@@ -3,7 +3,8 @@
         materialized='incremental',
         unique_key='order_line_id',
         incremental_strategy='merge',
-        cluster_by=['order_date_key', 'customer_key']
+        cluster_by=['order_date_key', 'customer_key'],
+        on_schema_change='append_new_columns'
     )
 }}
 
@@ -42,11 +43,11 @@ fct_sales_transaction as (
         order_lines.quantity,
         order_lines.unit_price,
         order_lines.discount,
-        order_lines.quantity * order_lines.unit_price as gross_amount,
-        order_lines.quantity * order_lines.unit_price * (1 - order_lines.discount) as net_amount,
+        (order_lines.quantity * order_lines.unit_price)::number(38,9) as gross_amount,
+        (order_lines.quantity * order_lines.unit_price * (1 - order_lines.discount))::number(38,9) as net_amount,
 
         -- metadata
-        greatest(order_lines._loaded_at, orders.modified_at) as _loaded_at
+        greatest(order_lines._loaded_at, orders.modified_at)::timestamp_ntz as _loaded_at
 
     from order_lines
     inner join orders

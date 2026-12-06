@@ -53,8 +53,8 @@ select
     s.quantity,
     s.unit_price,
     s.discount,
-    s.gross_amount,
-    s.net_amount,
+    s.gross_amount::number(38,9) as gross_amount,
+    s.net_amount::number(38,9) as net_amount,
 
     -- customer
     c.company_name as customer_company,
@@ -91,7 +91,7 @@ select
     od.is_weekend as order_is_weekend,
     od.is_holiday as order_is_holiday,
 
-    s._loaded_at
+    s._loaded_at::timestamp_ntz as _loaded_at
 
 from sales s
 left join customer c on s.customer_key = c.customer_key

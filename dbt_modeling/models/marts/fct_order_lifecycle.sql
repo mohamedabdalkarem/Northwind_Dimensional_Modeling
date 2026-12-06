@@ -3,7 +3,8 @@
         materialized='incremental',
         unique_key='order_id',
         incremental_strategy='merge',
-        cluster_by=['order_date_key', 'required_date_key', 'shipped_date_key']
+        cluster_by=['order_date_key', 'required_date_key', 'shipped_date_key'],
+        on_schema_change='append_new_columns'
     )
 }}
 
@@ -60,7 +61,7 @@ order_lifecycle as (
             orders.modified_at,
             coalesce(invoices._loaded_at, orders._loaded_at),
             coalesce(invoices.modified_at, orders._loaded_at)
-        ) as _loaded_at
+        )::timestamp_ntz as _loaded_at
 
     from orders
     left join invoices

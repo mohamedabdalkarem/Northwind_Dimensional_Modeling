@@ -75,17 +75,17 @@ unknown_member as (
 
     select
         -1 as date_key,
-        null as date_day,
-        null as day_of_month,
-        null as month_of_year,
-        null as quarter_of_year,
-        null as year_number,
+        to_date('1900-01-01') as date_day,
+        0 as day_of_month,
+        0 as month_of_year,
+        0 as quarter_of_year,
+        0 as year_number,
         'Unknown' as day_name,
         'Unknown' as month_name,
-        null as iso_week_of_year,
-        null as fiscal_period,
-        null as is_weekend,
-        null as is_holiday
+        0 as iso_week_of_year,
+        0 as fiscal_period,
+        false as is_weekend,
+        false as is_holiday
 
 )
 

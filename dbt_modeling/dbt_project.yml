@@ -26,6 +26,9 @@ clean-targets:         # directories to be removed by `dbt clean`
 # Configuring models
 # Full documentation: https://docs.getdbt.com/docs/configuring-models
 
+vars:
+  'dbt_date:time_zone': 'UTC'
+
 models:
   dbt_modeling:
     +pre-hook: '{{ set_query_tag() }}'

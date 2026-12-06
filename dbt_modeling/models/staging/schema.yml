@@ -276,6 +276,11 @@ models:
           - not_null:
               config:
                 severity: warn
+          - expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+              config:
+                severity: warn
       - name: unit_price
         description: "Price per unit on this line."
         data_tests:
@@ -286,6 +291,12 @@ models:
         description: "Discount rate applied to this line, 0-1."
         data_tests:
           - not_null:
+              config:
+                severity: warn
+          - expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 1
               config:
                 severity: warn
       - name: _loaded_at

@@ -7,11 +7,13 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__CORE__FERNET_KEY: ''
     AIRFLOW__WEBSERVER__SECRET_KEY: 'secret-key-change-in-production'
+    PYTHONPATH: /opt/airflow/include:/opt/airflow
   volumes:
     - ./dags:/opt/airflow/dags
     - ./include:/opt/airflow/include
     - ./plugins:/opt/airflow/plugins
     - ./logs:/opt/airflow/logs
+    - ../ingestion:/opt/airflow/ingestion
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     postgres:

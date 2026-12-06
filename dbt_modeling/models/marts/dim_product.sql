@@ -33,12 +33,12 @@ unknown_member as (
         null as description,
         'Unknown' as category,
         null as quantity_per_unit,
-        null as standard_cost,
-        null as list_price,
-        null as reorder_level,
-        null as target_level,
-        null as minimum_reorder_quantity,
-        null as discontinued
+        0 as standard_cost,
+        0 as list_price,
+        0 as reorder_level,
+        0 as target_level,
+        0 as minimum_reorder_quantity,
+        false as discontinued
 
 )
 
