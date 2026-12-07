@@ -378,14 +378,6 @@ northwind project/
 ├── docker-compose.yml       # Local MySQL + Adminer
 └── .env.example             # Environment variable template
 ```
-## Future Improvements
-
-- Add Airflow/dbt docs screenshots to `readme images/` for full visual documentation.
-- Expand CI to run dbt compile/test and Python lint checks on pull requests.
-- Add automated freshness checks and Slack alert wiring in deployed Airflow.
-- Add dashboard filters (date range, category, country) and cached query metrics.
-- Publish cost analysis with real `QUERY_HISTORY`/warehouse credit breakdown.
-
 ## Documentation
 
 - [Architecture](docs/architecture.md)
